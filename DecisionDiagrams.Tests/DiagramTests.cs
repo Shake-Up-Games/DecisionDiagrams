@@ -2609,6 +2609,120 @@ namespace DecisionDiagram.Tests
         }
 
         /// <summary>
+        /// Test that a manager has no node limit by default.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeLimitDefaultsToUnlimited()
+        {
+            var manager = this.GetManager();
+            Assert.AreEqual(int.MaxValue, manager.MaxNodes);
+
+            var built = new List<DD>();
+            var exception = this.BuildParities(manager, 1000, built);
+            Assert.IsNull(exception);
+            Assert.AreEqual(1000, built.Count);
+            Assert.IsTrue(manager.NodeCount() > 1000);
+        }
+
+        /// <summary>
+        /// Test that the node count can reach the limit but not pass it.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeLimitIsExact()
+        {
+            // the number of nodes it takes to build 20 parities with room to spare.
+            var unlimited = this.GetLimitedManager(int.MaxValue);
+            Assert.IsNull(this.BuildParities(unlimited, 20, new List<DD>()));
+            var needed = unlimited.NodeCount();
+
+            // exactly enough nodes: no exception.
+            var enough = this.GetLimitedManager(needed);
+            Assert.AreEqual(needed, enough.MaxNodes);
+            Assert.IsNull(this.BuildParities(enough, 20, new List<DD>()));
+            Assert.AreEqual(needed, enough.NodeCount());
+
+            // one node less: exception when the last node is needed.
+            var tooFew = this.GetLimitedManager(needed - 1);
+            var exception = this.BuildParities(tooFew, 20, new List<DD>());
+            Assert.IsNotNull(exception);
+            Assert.AreEqual(needed - 1, exception.MaxNodes);
+            Assert.AreEqual(needed - 1, tooFew.NodeCount());
+        }
+
+        /// <summary>
+        /// Test that the node limit is hit at the same place on every run.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeLimitIsDeterministic()
+        {
+            var built1 = new List<DD>();
+            var built2 = new List<DD>();
+            var manager1 = this.GetLimitedManager(500);
+            var manager2 = this.GetLimitedManager(500);
+
+            Assert.IsNotNull(this.BuildParities(manager1, 1000, built1));
+            Assert.IsNotNull(this.BuildParities(manager2, 1000, built2));
+            Assert.AreEqual(500, manager1.NodeCount());
+            Assert.AreEqual(500, manager2.NodeCount());
+            Assert.AreEqual(built1.Count, built2.Count);
+            Assert.IsTrue(built1.Count > 0);
+        }
+
+        /// <summary>
+        /// Test that a manager that reached its node limit is unchanged and still correct.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeLimitLeavesManagerIntact()
+        {
+            var built = new List<DD>();
+            var manager = this.GetLimitedManager(200);
+            Assert.IsNotNull(this.BuildParities(manager, 1000, built));
+            Assert.AreEqual(200, manager.NodeCount());
+            var last = built[built.Count - 1];
+            var count = manager.NodeCount(last);
+
+            // asking for more nodes fails again, without changing anything.
+            var extra = manager.CreateBool();
+            Assert.ThrowsException<NodeLimitExceededException>(() => manager.Xor(last, extra.Id()));
+            Assert.ThrowsException<NodeLimitExceededException>(() => manager.Xor(last, extra.Id()));
+            Assert.AreEqual(200, manager.NodeCount());
+
+            // everything built before still answers correctly.
+            Assert.AreEqual(count, manager.NodeCount(last));
+            Assert.AreEqual(last, manager.Not(manager.Not(last)));
+            Assert.AreEqual(last, manager.And(last, manager.True()));
+            Assert.AreEqual(manager.False(), manager.And(last, manager.Not(last)));
+            Assert.AreEqual(200, manager.NodeCount());
+
+            // the manager can still collect garbage and the diagrams survive it.
+            manager.GarbageCollect();
+            Assert.AreEqual(count, manager.NodeCount(last));
+            Assert.AreEqual(last, manager.Not(manager.Not(last)));
+        }
+
+        /// <summary>
+        /// Test that the node limit also holds when the manager collects garbage.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeLimitWithGarbageCollection()
+        {
+            var manager = new DDManager<T>(numNodes: 16, gcMinCutoff: 16, maxNodes: 300);
+            var built = new List<DD>();
+            Assert.IsNotNull(this.BuildParities(manager, 1000, built));
+            Assert.IsTrue(manager.NodeCount() <= 300);
+        }
+
+        /// <summary>
+        /// Test that a node limit that leaves no room for nodes is refused.
+        /// </summary>
+        [TestMethod]
+        [ExpectedException(typeof(ArgumentException), "Expected ArgumentException.")]
+        public void TestNodeLimitMustBePositive()
+        {
+            new DDManager<T>(maxNodes: 0);
+        }
+
+        /// <summary>
         /// Run a number of random tests.
         /// </summary>
         /// <param name="manager">The manager object.</param>
@@ -2717,6 +2831,45 @@ namespace DecisionDiagram.Tests
             }
 
             return literals;
+        }
+
+        /// <summary>
+        /// Build the parity of one more variable at a time (a function whose
+        /// diagram grows with every variable) until the manager refuses to allocate.
+        /// </summary>
+        /// <param name="manager">The manager object.</param>
+        /// <param name="numVariables">The number of variables to add at most.</param>
+        /// <param name="built">Receives every parity that was completed.</param>
+        /// <returns>The exception of the manager, or null if it never refused.</returns>
+        private NodeLimitExceededException BuildParities(DDManager<T> manager, int numVariables, List<DD> built)
+        {
+            var parity = manager.False();
+            for (int i = 0; i < numVariables; i++)
+            {
+                try
+                {
+                    parity = manager.Xor(parity, manager.CreateBool().Id());
+                }
+                catch (NodeLimitExceededException e)
+                {
+                    return e;
+                }
+
+                built.Add(parity);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Get a new manager object with a node limit that never collects garbage,
+        /// so the node count only depends on the operations performed.
+        /// </summary>
+        /// <param name="maxNodes">The node limit.</param>
+        /// <returns>A new manager object.</returns>
+        private DDManager<T> GetLimitedManager(int maxNodes)
+        {
+            return new DDManager<T>(numNodes: 16, gcMinCutoff: int.MaxValue, maxNodes: maxNodes);
         }
 
         /// <summary>

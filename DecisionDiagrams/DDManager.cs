@@ -102,6 +102,11 @@ namespace DecisionDiagrams
         private int gcMinCutoff;
 
         /// <summary>
+        /// Maximum value that the node count may reach.
+        /// </summary>
+        private int maxNodes;
+
+        /// <summary>
         /// The number of variables this manager knows about.
         /// </summary>
         private int numVariables = 0;
@@ -189,6 +194,14 @@ namespace DecisionDiagrams
         public int NumVariables { get => this.numVariables; }
 
         /// <summary>
+        /// Gets the largest value that <see cref="NodeCount()"/> may reach.
+        /// Allocating a node that would pass it throws a
+        /// <see cref="NodeLimitExceededException"/>.
+        /// Is <see cref="int.MaxValue"/> if the manager has no limit.
+        /// </summary>
+        public int MaxNodes { get => this.maxNodes; }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="DDManager{DDNode}"/> class.
         /// </summary>
         /// <param name="numNodes">Initial number of nodes to allocate.</param>
@@ -196,17 +209,28 @@ namespace DecisionDiagrams
         /// <param name="dynamicCache">Whether to dynamically expand the cache.</param>
         /// <param name="gcMinCutoff">The minimum node table size required to invoke collection.</param>
         /// <param name="printDebug">Whether to print debugging information such as GC collections.</param>
+        /// <param name="maxNodes">
+        /// The largest value <see cref="NodeCount()"/> may reach. An operation that would allocate
+        /// a node beyond it, in the middle of the operation, throws a <see cref="NodeLimitExceededException"/>.
+        /// The default is no limit.
+        /// </param>
         public DDManager(
             uint numNodes = 1 << 19,
             int cacheRatio = 16,
             bool dynamicCache = true,
             int gcMinCutoff = 1 << 20,
-            bool printDebug = false)
+            bool printDebug = false,
+            int maxNodes = int.MaxValue)
         {
             // check for invalid settings.
             if (cacheRatio < 0)
             {
                 throw new ArgumentException("Cache ratio must be positive");
+            }
+
+            if (maxNodes < 1)
+            {
+                throw new ArgumentException("Maximum node count must be positive");
             }
 
             // create the node factory object based on the type.
@@ -235,6 +259,7 @@ namespace DecisionDiagrams
             this.initialCacheSize = DynamicCacheSize();
             this.gcMinCutoff = gcMinCutoff;
             this.printDebug = printDebug;
+            this.maxNodes = maxNodes;
             this.factory = nodeFactory;
             this.variables = new List<Variable<T>>();
             this.MemoryPool = new T[this.poolSize];
@@ -253,8 +278,16 @@ namespace DecisionDiagrams
         /// </summary>
         /// <param name="node">The node to allocate.</param>
         /// <returns>Its new index in the memory pool.</returns>
+        /// <exception cref="NodeLimitExceededException">
+        /// The node count has reached <see cref="MaxNodes"/>. No node is allocated in that case.
+        /// </exception>
         internal DDIndex FreshNode(T node)
         {
+            if (this.index >= this.maxNodes)
+            {
+                throw new NodeLimitExceededException(this.maxNodes);
+            }
+
             if (this.index == this.MemoryPool.Length)
             {
                 this.Resize();
