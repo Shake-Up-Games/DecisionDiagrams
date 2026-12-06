@@ -209,18 +209,37 @@ namespace DecisionDiagrams
         /// <param name="dynamicCache">Whether to dynamically expand the cache.</param>
         /// <param name="gcMinCutoff">The minimum node table size required to invoke collection.</param>
         /// <param name="printDebug">Whether to print debugging information such as GC collections.</param>
-        /// <param name="maxNodes">
-        /// The largest value <see cref="NodeCount()"/> may reach. An operation that would allocate
-        /// a node beyond it, in the middle of the operation, throws a <see cref="NodeLimitExceededException"/>.
-        /// The default is no limit.
-        /// </param>
         public DDManager(
             uint numNodes = 1 << 19,
             int cacheRatio = 16,
             bool dynamicCache = true,
             int gcMinCutoff = 1 << 20,
-            bool printDebug = false,
-            int maxNodes = int.MaxValue)
+            bool printDebug = false)
+            : this(numNodes, cacheRatio, dynamicCache, gcMinCutoff, printDebug, int.MaxValue)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="DDManager{DDNode}"/> class
+        /// with a node limit.
+        /// </summary>
+        /// <param name="numNodes">Initial number of nodes to allocate.</param>
+        /// <param name="cacheRatio">Size of the cache relative to the number of nodes.</param>
+        /// <param name="dynamicCache">Whether to dynamically expand the cache.</param>
+        /// <param name="gcMinCutoff">The minimum node table size required to invoke collection.</param>
+        /// <param name="printDebug">Whether to print debugging information such as GC collections.</param>
+        /// <param name="maxNodes">
+        /// The largest value <see cref="NodeCount()"/> may reach. An operation that would allocate
+        /// a node beyond it, in the middle of the operation, throws a <see cref="NodeLimitExceededException"/>.
+        /// <see cref="int.MaxValue"/> means no limit.
+        /// </param>
+        public DDManager(
+            uint numNodes,
+            int cacheRatio,
+            bool dynamicCache,
+            int gcMinCutoff,
+            bool printDebug,
+            int maxNodes)
         {
             // check for invalid settings.
             if (cacheRatio < 0)

@@ -2706,7 +2706,7 @@ namespace DecisionDiagram.Tests
         [TestMethod]
         public void TestNodeLimitWithGarbageCollection()
         {
-            var manager = new DDManager<T>(numNodes: 16, gcMinCutoff: 16, maxNodes: 300);
+            var manager = new DDManager<T>(16, 16, true, 16, false, 300);
             var built = new List<DD>();
             Assert.IsNotNull(this.BuildParities(manager, 1000, built));
             Assert.IsTrue(manager.NodeCount() <= 300);
@@ -2719,7 +2719,7 @@ namespace DecisionDiagram.Tests
         [ExpectedException(typeof(ArgumentException), "Expected ArgumentException.")]
         public void TestNodeLimitMustBePositive()
         {
-            new DDManager<T>(maxNodes: 0);
+            new DDManager<T>(1 << 19, 16, true, 1 << 20, false, 0);
         }
 
         /// <summary>
@@ -2869,7 +2869,7 @@ namespace DecisionDiagram.Tests
         /// <returns>A new manager object.</returns>
         private DDManager<T> GetLimitedManager(int maxNodes)
         {
-            return new DDManager<T>(numNodes: 16, gcMinCutoff: int.MaxValue, maxNodes: maxNodes);
+            return new DDManager<T>(16, 16, true, int.MaxValue, false, maxNodes);
         }
 
         /// <summary>
