@@ -107,6 +107,11 @@ namespace DecisionDiagrams
         private int maxNodes;
 
         /// <summary>
+        /// The longest array of nodes the runtime allocates.
+        /// </summary>
+        private const long MaxArrayLength = 0x7FFFFFC7;
+
+        /// <summary>
         /// The number of variables this manager knows about.
         /// </summary>
         private int numVariables = 0;
@@ -200,6 +205,24 @@ namespace DecisionDiagrams
         /// Is <see cref="int.MaxValue"/> if the manager has no limit.
         /// </summary>
         public int MaxNodes { get => this.maxNodes; }
+
+        /// <summary>
+        /// Gets or sets whether <see cref="GarbageCollect"/> first runs the .NET garbage collector.
+        /// A diagram that the caller no longer references keeps its nodes alive until the .NET collector
+        /// has reclaimed its handle, so without this a collection of the node table frees little while
+        /// the caller creates many short-lived diagrams. Collection of the node table itself is switched
+        /// on by passing a small enough <c>gcMinCutoff</c> to the constructor; this setting only makes
+        /// it more thorough, at the price of a .NET collection each time. The number of nodes the manager
+        /// holds then depends on when the .NET collector ran, so it is no longer a function of the
+        /// operations alone. Is false by default.
+        /// </summary>
+        public bool CollectUnreferencedHandles { get; set; }
+
+        /// <summary>
+        /// Gets or sets a function that is called with the new size before a table is allocated in a resize.
+        /// Tests use it to simulate an allocation failure.
+        /// </summary>
+        internal Action<long> AllocationProbe { get; set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="DDManager{DDNode}"/> class.
@@ -1878,6 +1901,12 @@ namespace DecisionDiagrams
             PrintDebug($"[DD] Garbage collection: unique table size before {this.uniqueTable.Count}");
             PrintDebug($"[DD] Garbage collection: handle table size before {this.handleTable.Count}");
 
+            if (this.CollectUnreferencedHandles)
+            {
+                // let the weak handles of diagrams nobody references any more clear.
+                GC.Collect();
+            }
+
             // find all live external handles, mark those nodes
             foreach (var kv in this.handleTable)
             {
@@ -2024,18 +2053,22 @@ namespace DecisionDiagrams
         /// </summary>
         private void ResetCaches()
         {
-            var computedSize = CurrentCacheSize();
+            this.ResetCaches(this.poolSize);
+        }
+
+        /// <summary>
+        /// Reset the caches for a node table of the given size. The new caches are allocated
+        /// before any of them is assigned, so a failure to allocate leaves the old caches in place.
+        /// </summary>
+        /// <param name="tableSize">The size of the node table the caches are for.</param>
+        private void ResetCaches(long tableSize)
+        {
+            var computedSize = dynamicCache ? (int)(tableSize / this.cacheRatio) : this.initialCacheSize;
+            var newOperation2Cache = this.operation2Cache != null ? new OperationResult2[computedSize] : null;
+            var newIteCache = this.iteCache != null ? new OperationResult3[computedSize] : null;
             this.cacheMask = Bitops.BitmaskForPowerOfTwo(computedSize);
-
-            if (this.operation2Cache != null)
-            {
-                this.operation2Cache = new OperationResult2[computedSize];
-            }
-
-            if (this.iteCache != null)
-            {
-                this.iteCache = new OperationResult3[computedSize];
-            }
+            this.operation2Cache = newOperation2Cache ?? this.operation2Cache;
+            this.iteCache = newIteCache ?? this.iteCache;
         }
 
         /// <summary>
@@ -2083,13 +2116,36 @@ namespace DecisionDiagrams
         /// <summary>
         /// Resize the memory pool, increasing it by a factor of 2.
         /// </summary>
+        /// <exception cref="MemoryLimitExceededException">
+        /// The larger table could not be allocated. The manager is left as it was.
+        /// </exception>
         private void Resize()
         {
-            PrintDebug($"[DD] Resizing node table to: {2 * this.poolSize}");
-            this.poolSize = 2 * this.poolSize;
-            Array.Resize(ref this.MemoryPool, unchecked((int)this.poolSize));
+            long newSize = 2L * this.poolSize;
+            PrintDebug($"[DD] Resizing node table to: {newSize}");
+
+            // allocate everything first and assign afterwards, so a failure leaves the manager unchanged.
+            T[] newPool;
+            try
+            {
+                if (newSize > MaxArrayLength)
+                {
+                    throw new OutOfMemoryException();
+                }
+
+                this.AllocationProbe?.Invoke(newSize);
+                newPool = new T[newSize];
+                Array.Copy(this.MemoryPool, newPool, this.MemoryPool.Length);
+                this.ResetCaches(newPool.Length);
+            }
+            catch (OutOfMemoryException e)
+            {
+                throw new MemoryLimitExceededException(newSize, e);
+            }
+
+            this.poolSize = (uint)newSize;
+            this.MemoryPool = newPool;
             this.currentGcNodeCount = (int)(gcLoadTrigger * this.MemoryPool.Length);
-            this.ResetCaches();
         }
 
         /// <summary>

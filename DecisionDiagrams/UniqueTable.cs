@@ -51,6 +51,11 @@ namespace DecisionDiagrams
         private int count;
 
         /// <summary>
+        /// The longest array the runtime allocates.
+        /// </summary>
+        private const long MaxArrayLength = 0x7FFFFFC7;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="UniqueTable{T}"/> class.
         /// </summary>
         /// <param name="manager">The manager.</param>
@@ -121,9 +126,10 @@ namespace DecisionDiagrams
                 targetBucket = hashCode & this.mask;
             }
 
+            // allocate the node first: if that fails the table must not have grown.
             index = this.count;
-            this.count++;
             var value = this.manager.FreshNode(key);
+            this.count++;
             this.entries[index] = new Entry { Next = this.buckets[targetBucket], Value = value };
             this.buckets[targetBucket] = index;
             return value;
@@ -194,25 +200,44 @@ namespace DecisionDiagrams
         /// <summary>
         /// Resize the dictionary by doubling the capacity.
         /// </summary>
+        /// <exception cref="MemoryLimitExceededException">
+        /// The larger table could not be allocated. The table is left as it was.
+        /// </exception>
         private void Resize()
         {
-            this.mask = (this.mask << 1) | 1;
-            this.Resize(this.count * 2);
+            this.Resize((long)this.count * 2, (this.mask << 1) | 1);
         }
 
         /// <summary>
-        /// Resize each element by rehashing.
+        /// Resize each element by rehashing. Nothing is changed unless the allocation succeeds.
         /// </summary>
         /// <param name="newSize">The new size.</param>
-        private void Resize(int newSize)
+        /// <param name="newMask">The new bucket mask.</param>
+        private void Resize(long newSize, int newMask)
         {
-            int[] newBuckets = new int[newSize];
+            int[] newBuckets;
+            Entry[] newEntries;
+            try
+            {
+                if (newSize > MaxArrayLength)
+                {
+                    throw new OutOfMemoryException();
+                }
+
+                this.manager.AllocationProbe?.Invoke(newSize);
+                newBuckets = new int[newSize];
+                newEntries = new Entry[newSize];
+            }
+            catch (OutOfMemoryException e)
+            {
+                throw new MemoryLimitExceededException(newSize, e);
+            }
+
             for (int i = 0; i < newBuckets.Length; i++)
             {
                 newBuckets[i] = -1;
             }
 
-            Entry[] newEntries = new Entry[newSize];
             Array.Copy(this.entries, 0, newEntries, 0, this.count);
             for (int i = 0; i < this.count; i++)
             {
@@ -220,12 +245,13 @@ namespace DecisionDiagrams
                 var hashCode = this.manager.MemoryPool[position].GetHashCode();
                 if (hashCode >= 0)
                 {
-                    int bucket = hashCode & this.mask;
+                    int bucket = hashCode & newMask;
                     newEntries[i].Next = newBuckets[bucket];
                     newBuckets[bucket] = i;
                 }
             }
 
+            this.mask = newMask;
             this.buckets = newBuckets;
             this.entries = newEntries;
         }

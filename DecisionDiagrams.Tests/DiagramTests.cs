@@ -2723,6 +2723,101 @@ namespace DecisionDiagram.Tests
         }
 
         /// <summary>
+        /// Test that a failed growth of the node table is a typed error that leaves the manager usable.
+        /// </summary>
+        [TestMethod]
+        public void TestNodeTableResizeFailure()
+        {
+            var manager = new DDManager<T>(16, 16, true, int.MaxValue, false, int.MaxValue);
+            var failures = 0;
+            manager.AllocationProbe = size =>
+            {
+                if (size >= 64 && failures == 0)
+                {
+                    failures++;
+                    throw new OutOfMemoryException();
+                }
+            };
+
+            var reference = new DDManager<T>(16, 16, true, int.MaxValue, false, int.MaxValue);
+            var expected = this.BuildParityChain(reference, 100);
+
+            var error = Assert.ThrowsException<MemoryLimitExceededException>(() => this.BuildParityChain(manager, 100));
+            Assert.AreEqual(1, failures);
+            Assert.IsTrue(error.RequestedEntries >= 64);
+            Assert.IsInstanceOfType(error.InnerException, typeof(OutOfMemoryException));
+
+            // the same manager keeps working once memory is available again and agrees with an unharmed one.
+            var actual = this.BuildParityChain(manager, 100);
+            Assert.AreEqual(reference.NodeCount(expected), manager.NodeCount(actual));
+            Assert.AreEqual(actual, manager.Not(manager.Not(actual)));
+        }
+
+        /// <summary>
+        /// Test that a failed growth of the unique table is a typed error that leaves the manager usable.
+        /// </summary>
+        [TestMethod]
+        public void TestUniqueTableResizeFailure()
+        {
+            var manager = new DDManager<T>();
+            var failures = 0;
+            manager.AllocationProbe = size =>
+            {
+                if (failures == 0)
+                {
+                    failures++;
+                    throw new OutOfMemoryException();
+                }
+            };
+
+            // the diagrams of a parity chain need quadratically many nodes, so this fills the default table.
+            Assert.ThrowsException<MemoryLimitExceededException>(() => this.BuildParityChain(manager, 4000));
+            Assert.AreEqual(1, failures);
+            var count = manager.NodeCount();
+            Assert.IsTrue(count >= 1 << 19);
+
+            // the next allocation tries again and succeeds.
+            var xor = manager.Xor(manager.CreateBool().Id(), manager.CreateBool().Id());
+            Assert.IsTrue(manager.NodeCount() > count);
+            Assert.AreEqual(xor, manager.Not(manager.Not(xor)));
+        }
+
+        /// <summary>
+        /// Test that collecting unreferenced handles lets a manager stay under a node limit
+        /// that its operations would pass many times over.
+        /// </summary>
+        [TestMethod]
+        public void TestCollectUnreferencedHandles()
+        {
+            var unlimited = new DDManager<T>(16, 16, true, int.MaxValue, false, int.MaxValue);
+            this.BuildParityChain(unlimited, 300);
+            Assert.IsTrue(unlimited.NodeCount() > 5000);
+
+            var manager = new DDManager<T>(16, 16, true, 16, false, 5000);
+            manager.CollectUnreferencedHandles = true;
+            var last = this.BuildParityChain(manager, 300);
+            manager.GarbageCollect();
+            Assert.IsTrue(manager.NodeCount() <= 2 * manager.NodeCount(last) + 10);
+        }
+
+        /// <summary>
+        /// Build the parity of one more variable at a time, keeping only the last diagram.
+        /// </summary>
+        /// <param name="manager">The manager object.</param>
+        /// <param name="numVariables">The number of variables.</param>
+        /// <returns>The last parity.</returns>
+        private DD BuildParityChain(DDManager<T> manager, int numVariables)
+        {
+            var parity = manager.False();
+            for (int i = 0; i < numVariables; i++)
+            {
+                parity = manager.Xor(parity, manager.CreateBool().Id());
+            }
+
+            return parity;
+        }
+
+        /// <summary>
         /// Run a number of random tests.
         /// </summary>
         /// <param name="manager">The manager object.</param>
