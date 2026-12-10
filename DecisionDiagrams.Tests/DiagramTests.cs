@@ -2798,6 +2798,11 @@ namespace DecisionDiagram.Tests
             var last = this.BuildParityChain(manager, 300);
             manager.GarbageCollect();
             Assert.IsTrue(manager.NodeCount() <= 2 * manager.NodeCount(last) + 10);
+
+            // the peak remembers what the collections freed again, and is at most the limit.
+            Assert.IsTrue(manager.PeakNodeCount > manager.NodeCount());
+            Assert.IsTrue(manager.PeakNodeCount <= 5000);
+            Assert.AreEqual(unlimited.NodeCount(), unlimited.PeakNodeCount);
         }
 
         /// <summary>

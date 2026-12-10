@@ -107,6 +107,11 @@ namespace DecisionDiagrams
         private int maxNodes;
 
         /// <summary>
+        /// The most nodes the manager held before any of its garbage collections.
+        /// </summary>
+        private int peakNodeCount;
+
+        /// <summary>
         /// The longest array of nodes the runtime allocates.
         /// </summary>
         private const long MaxArrayLength = 0x7FFFFFC7;
@@ -1375,6 +1380,13 @@ namespace DecisionDiagrams
         }
 
         /// <summary>
+        /// Gets the largest number of allocated nodes the manager has held at any moment,
+        /// including the moment before each garbage collection. Equals <see cref="NodeCount()"/>
+        /// for a manager that never collects.
+        /// </summary>
+        public int PeakNodeCount { get => Math.Max(this.peakNodeCount, this.index); }
+
+        /// <summary>
         /// Get the node count for a decision diagram.
         /// </summary>
         /// <param name="value">The decision diagram.</param>
@@ -1901,6 +1913,7 @@ namespace DecisionDiagrams
             PrintDebug($"[DD] Garbage collection: unique table size before {this.uniqueTable.Count}");
             PrintDebug($"[DD] Garbage collection: handle table size before {this.handleTable.Count}");
 
+            this.peakNodeCount = Math.Max(this.peakNodeCount, this.index);
             if (this.CollectUnreferencedHandles)
             {
                 // let the weak handles of diagrams nobody references any more clear.
