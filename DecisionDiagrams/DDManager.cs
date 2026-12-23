@@ -2077,9 +2077,11 @@ namespace DecisionDiagrams
         private void ResetCaches(long tableSize)
         {
             var computedSize = dynamicCache ? (int)(tableSize / this.cacheRatio) : this.initialCacheSize;
+            var newOperationCache = this.operationCache != null ? new OperationResult[computedSize] : null;
             var newOperation2Cache = this.operation2Cache != null ? new OperationResult2[computedSize] : null;
             var newIteCache = this.iteCache != null ? new OperationResult3[computedSize] : null;
             this.cacheMask = Bitops.BitmaskForPowerOfTwo(computedSize);
+            this.operationCache = newOperationCache ?? this.operationCache;
             this.operation2Cache = newOperation2Cache ?? this.operation2Cache;
             this.iteCache = newIteCache ?? this.iteCache;
         }
