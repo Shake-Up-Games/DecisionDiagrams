@@ -2496,6 +2496,71 @@ namespace DecisionDiagram.Tests
         }
 
         /// <summary>
+        /// Test that the sat count operation works after the node table has grown.
+        /// </summary>
+        [TestMethod]
+        public void TestSatCountAfterTableResize()
+        {
+            var manager = new DDManager<T>(numNodes: 16, cacheRatio: 1);
+            var variables = new VarBool<T>[10];
+            for (int i = 0; i < variables.Length; i++)
+            {
+                variables[i] = manager.CreateBool();
+            }
+
+            // the first count allocates the count cache for the table as it is now.
+            Assert.AreEqual(512, manager.SatCount(variables[0].Id()));
+
+            // create enough nodes to force the table to grow.
+            var parity = manager.False();
+            var all = manager.True();
+            for (int i = 0; i < variables.Length; i++)
+            {
+                parity = manager.Xor(parity, variables[i].Id());
+                all = manager.And(all, manager.Or(variables[i].Id(), parity));
+            }
+
+            Assert.AreEqual(512, manager.SatCount(parity));
+            Assert.AreEqual(512, manager.SatCount(manager.Not(parity)));
+            Assert.AreEqual(1024 - manager.SatCount(all), manager.SatCount(manager.Not(all)));
+        }
+
+        /// <summary>
+        /// Test that the sat count operation does not return the count of a node
+        /// that garbage collection has replaced.
+        /// </summary>
+        [TestMethod]
+        public void TestSatCountAfterGarbageCollection()
+        {
+            // the table is large enough that collection does not make it grow.
+            var manager = new DDManager<T>(numNodes: 1024, cacheRatio: 1);
+            var a = manager.CreateBool();
+            var b = manager.CreateBool();
+            var c = manager.CreateBool();
+            var d = manager.CreateBool();
+
+            // count a few functions, then drop them so that collection frees their nodes.
+            for (int i = 0; i < 4; i++)
+            {
+                var dropped = manager.And(manager.And(a.Id(), b.Id()), manager.And(c.Id(), d.Id()));
+                Assert.AreEqual(1, manager.SatCount(dropped));
+                dropped = manager.Or(manager.And(a.Id(), b.Id()), manager.And(c.Id(), d.Id()));
+                Assert.AreEqual(7, manager.SatCount(dropped));
+                dropped = null;
+            }
+
+            GC.Collect();
+            manager.GarbageCollect();
+
+            // new functions now take the places of the dropped ones.
+            Assert.AreEqual(8, manager.SatCount(manager.Xor(a.Id(), b.Id())));
+            Assert.AreEqual(8, manager.SatCount(manager.Xor(c.Id(), d.Id())));
+            Assert.AreEqual(8, manager.SatCount(manager.Xor(manager.Xor(a.Id(), b.Id()), manager.Xor(c.Id(), d.Id()))));
+            Assert.AreEqual(9, manager.SatCount(manager.And(manager.Or(a.Id(), c.Id()), manager.Or(b.Id(), d.Id()))));
+            Assert.AreEqual(15, manager.SatCount(manager.Or(manager.Or(a.Id(), b.Id()), manager.Or(c.Id(), d.Id()))));
+        }
+
+        /// <summary>
         /// Test that garbage collection doesn't invalidate nodes.
         /// </summary>
         [TestMethod]
